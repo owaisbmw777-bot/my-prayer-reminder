@@ -1,0 +1,84 @@
+name: Build MY PRAYER REMINDER APK
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/build-apk.yml'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Find and extract project ZIP
+        run: |
+          mkdir -p extracted
+          ZIP_FILE=$(find . -maxdepth 1 -type f -iname '*.zip' | head -n 1)
+          if [ -z "$ZIP_FILE" ]; then
+            echo "Project ZIP not found!"
+            exit 1
+          fi
+          unzip -q "$ZIP_FILE" -d extracted
+
+      - name: Find project folder
+        run: |
+          PACKAGE=$(find extracted -type f -name package.json | head -n 1)
+          if [ -z "$PACKAGE" ]; then
+            echo "package.json not found!"
+            exit 1
+          fi
+          ROOT=$(dirname "$PACKAGE")
+          echo "PROJECT_ROOT=$ROOT" >> $GITHUB_ENV
+          if [ ! -f "$ROOT/android/gradlew" ]; then
+            echo "Android Gradle wrapper not found!"
+            exit 1
+          fi
+
+      - name: Install dependencies
+        run: |
+          cd "$PROJECT_ROOT"
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Build and sync Android
+        run: |
+          cd "$PROJECT_ROOT"
+          npm run build
+          npx cap sync android
+
+      - name: Build APK
+        id: apk
+        run: |
+          cd "$PROJECT_ROOT/android"
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+          APK=$(find app/build/outputs/apk/debug -name '*.apk' | head -n 1)
+          if [ -z "$APK" ]; then
+            echo "APK not generated!"
+            exit 1
+          fi
+          echo "path=$PROJECT_ROOT/android/$APK" >> $GITHUB_OUTPUT
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: MY-PRAYER-REMINDER-APK
+          path: ${{ steps.apk.outputs.path }}
